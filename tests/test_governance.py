@@ -657,7 +657,7 @@ def test_a_version_8_snapshot_with_entries_keeps_them_through_this_version_and_s
     before = entries(settings)
     prepare_snapshot(settings.db_file)
     with Store.open(settings.db_file) as store:
-        assert store.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+        assert store.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
     assert entries(settings) == before
 
     body = client_of(settings).get("/api/v1/access-log", params={"level": "people"}).json()

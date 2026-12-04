@@ -17,7 +17,7 @@ from oversight.logs import get_logger
 from oversight.timeutil import to_iso, utcnow
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 14
 
 _NEW_COLUMNS: dict[int, tuple[tuple[str, str, str], ...]] = {
     4: (
@@ -37,6 +37,14 @@ _NEW_COLUMNS: dict[int, tuple[tuple[str, str, str], ...]] = {
     8: (
         ("findings", "settings_hash", "TEXT"),
         ("rule_status", "settings_hash", "TEXT"),
+    ),
+    # The bigger picture the person card shows: none until the next sync fetches it.
+    13: (
+        ("people", "avatar_large", "BLOB"),
+        ("people", "avatar_large_type", "TEXT"),
+        ("people", "avatar_large_hash", "TEXT"),
+        ("people", "avatar_large_source", "TEXT"),
+        ("people", "avatar_large_fetched_at", "TEXT"),
     ),
 }
 
@@ -118,6 +126,8 @@ _MIGRATIONS: dict[int, str] = {
     9: "-- boards: created by the schema script",
     10: "-- custom_rules: created by the schema script",
     11: "-- finding_ignores and people_credit: created by the schema script",
+    12: "-- hidden_people: created by the schema script",
+    13: "-- people's bigger picture (_NEW_COLUMNS[13])",
 }
 
 # Primary keys of the tables written through upsert/replace_rows.

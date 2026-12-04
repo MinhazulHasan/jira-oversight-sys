@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from oversight.api.access_log import (
@@ -34,8 +34,18 @@ from oversight.api.people import (
     board_account,
     board_everyone,
     directory_key,
+    large_versions,
     person,
     sort_key,
+)
+from oversight.api.hidden_people import (
+    hidden_body,
+    hidden_ids,
+    hidden_json,
+    hidden_query,
+    parse_hidden,
+    save_hidden,
+    shown,
 )
 from oversight.api.people_credit import CreditQuery, credit_body, credit_json, credit_query, parse_credit, save_credit
 from oversight.api.proof import MEASURE_KEYS, proof
@@ -60,6 +70,7 @@ _TICKETS_SQL = """
     WHERE i.project_key = ?
 """
 _PICTURE_SQL = "SELECT avatar, avatar_type FROM people WHERE account_id = ?"
+_LARGE_PICTURE_SQL = "SELECT avatar_large AS avatar, avatar_large_type AS avatar_type FROM people WHERE account_id = ?"
 # Contract 4.13. The middleware's no-store gives way to the Cache-Control set here.
 PICTURE_HEADERS = {
     "Cache-Control": "private, max-age=86400",
@@ -195,16 +206,20 @@ def people_scope(conn: sqlite3.Connection, ctx: ApiContext) -> PeopleScope:
     """What Ask may know about the board's people at people level"""
     credit = board_credit(conn, ctx.process, ctx.fields, ctx.project)
     tickets = board_tickets(conn, ctx)
-    rows = tuple(people_rows(conn, ctx, tickets, credit, findings_by_credit=True))
+    # Someone an admin hid from the board is listed nowhere Ask looks; their work still counts in every figure.
+    hidden = hidden_ids(conn, ctx.project)
+    rows = tuple(shown(people_rows(conn, ctx, tickets, credit, findings_by_credit=True), hidden))
     holding = {row["person"]["id"] for row in rows if row["person"] is not None}
+    board = load_board(conn, ctx, credit)
     return PeopleScope(
         rows=rows,
         assignees={ticket.issue_key: ticket.person for ticket in tickets if ticket.person is not None},
         open_keys=frozenset(ticket.issue_key for ticket in tickets if ticket.open),
         in_progress_keys=frozenset(ticket.issue_key for ticket in tickets if ticket.category == "indeterminate"),
-        members=tuple(entry["person"] for entry in directory_rows(conn, ctx, tickets, credit)
+        members=tuple(entry["person"] for entry in shown(directory_rows(conn, ctx, tickets, credit), hidden)
                       if entry["person"]["id"] not in holding),
-        scorecard=load_board(conn, ctx, credit),
+        scorecard=replace(board, holders=tuple(who for who in board.holders if who["id"] not in hidden),
+                          members=tuple(who for who in board.members if who["id"] not in hidden)),
         comparison=ctx.settings.people_comparison == "on",
         builders={ticket.issue_key: tuple(one.person_id for one in credit.of(ticket.issue_key))
                   for ticket in tickets if ticket.work and credit.of(ticket.issue_key)},
@@ -294,7 +309,7 @@ def list_people(
     ctx: ApiContext = Depends(get_ctx),
     conn: sqlite3.Connection = Depends(read_conn),
 ) -> dict[str, Any]:
-    return {"meta": build_meta(conn, ctx), "people": people_rows(conn, ctx)}
+    return {"meta": build_meta(conn, ctx), "people": shown(people_rows(conn, ctx), hidden_ids(conn, ctx.project))}
 
 
 @router.get("/people/directory", dependencies=[Depends(_known_parameters)])
@@ -302,7 +317,7 @@ def people_directory(
     ctx: ApiContext = Depends(get_ctx),
     conn: sqlite3.Connection = Depends(read_conn),
 ) -> dict[str, Any]:
-    return {"meta": build_meta(conn, ctx), "people": directory_rows(conn, ctx)}
+    return {"meta": build_meta(conn, ctx), "people": shown(directory_rows(conn, ctx), hidden_ids(conn, ctx.project))}
 
 
 @router.get("/people/scorecard")
@@ -322,6 +337,12 @@ def people_scorecard(
     if query.people is not None and any(board.who(person_id) is None for person_id in query.people):
         raise HTTPException(404, "nobody by that id is on this board")
     body = {"meta": build_meta(conn, ctx), **scorecard(board, query.days, query.people, comparison=comparison)}
+    if query.people is None:
+        # Everyone: those an admin hid from the board are left out of the list; the board's own figures keep their work.
+        body["people"] = shown(body["people"], hidden_ids(conn, ctx.project))
+    larger = large_versions(conn)
+    for row in body["people"]:
+        row["avatar_large"] = larger.get(row["person"]["id"])
     if not body["people"]:
         return body
     access: AccessLog = request.app.state.access_log
@@ -390,6 +411,29 @@ def put_people_credit(
     return credit_body(conn, ctx, query.days)
 
 
+@router.get("/people/hidden")
+def get_hidden_people(
+    request: Request,
+    _level: str = Depends(hidden_query),
+    ctx: ApiContext = Depends(get_ctx),
+    conn: sqlite3.Connection = Depends(read_conn),
+) -> dict[str, Any]:
+    need_viewer(request)
+    return hidden_body(conn, ctx)
+
+
+@router.put("/people/hidden")
+def put_hidden_people(
+    _level: str = Depends(hidden_query),
+    viewer: Viewer = Depends(need_viewer),
+    raw: bytes = Depends(hidden_json),
+    ctx: ApiContext = Depends(get_ctx),
+    conn: sqlite3.Connection = Depends(read_conn),
+) -> dict[str, Any]:
+    save_hidden(conn, ctx, parse_hidden(raw), viewer)
+    return hidden_body(conn, ctx)
+
+
 @router.get(
     "/people/{person_id}/avatar",
     response_class=Response,
@@ -397,6 +441,7 @@ def put_people_credit(
 )
 def person_avatar(
     person_id: str,
+    size: str | None = Query(None, description="large: the 256x256 picture the person card shows; anything else is ignored"),
     ctx: ApiContext = Depends(get_ctx),
     conn: sqlite3.Connection = Depends(read_conn),
 ) -> Response:
@@ -404,7 +449,11 @@ def person_avatar(
     if account is None and PERSON_ID.fullmatch(person_id):
         # Someone the board's tickets count for, though they hold none of them now.
         account = board_credit(conn, ctx.process, ctx.fields, ctx.project).accounts.get(person_id)
-    found = _rows(conn, _PICTURE_SQL, (account,)) if account is not None else []
+    sql = _LARGE_PICTURE_SQL if size == "large" else _PICTURE_SQL
+    try:
+        found = _rows(conn, sql, (account,)) if account is not None else []
+    except sqlite3.OperationalError:  # a snapshot from before the bigger picture: none of it
+        found = []
     if found:
         data, kind = found[0]["avatar"], found[0]["avatar_type"]
         if isinstance(data, bytes) and kind in IMAGE_TYPES and sniff(data) == kind:

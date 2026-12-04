@@ -31,6 +31,7 @@ MAX_PER_RUN = 200
 RUN_BUDGET_S = 120.0  # the most one run spends on pictures; what is left waits for the next sync
 # The kinds of picture kept and served, told apart by their bytes' magic numbers (sniff).
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
+LARGE_SIZE = 256  # pixels a side: the person card's bigger view
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 # Every header a picture request carries: no Authorization, no Cookie.
 _HEADERS = {
@@ -111,6 +112,21 @@ def gravatar_default(url: httpx.URL) -> httpx.URL | None:
         return check_url(default)
     except PictureError:
         return None
+
+
+def large_url(url: object) -> httpx.URL | None:
+    """The same picture at LARGE_SIZE: Atlassian's at its size segment, Gravatar's at its `s`; None for anything else"""
+    # Gravatar is asked for the photo alone (d=404): someone without one gets no bigger picture of their initials.
+    try:
+        parsed = check_url(url)
+    except PictureError:
+        return None
+    if parsed.host == GRAVATAR_HOST:
+        return parsed.copy_with(params=parsed.params.set("s", str(LARGE_SIZE)).set("d", "404"))
+    segments = parsed.path.split("/")
+    if len(segments) > 2 and segments[-1].isdigit():
+        return parsed.copy_with(path="/".join([*segments[:-1], str(LARGE_SIZE)]))
+    return None  # Atlassian's initials picture: no photo to enlarge
 
 
 class PictureFetcher:
@@ -331,6 +347,73 @@ def refresh_pictures(
             continue
         stats.add(outcome)
     _log().info("pictures_refreshed", due=len(people), **stats.as_dict())
+    return stats
+
+
+_LARGE_DUE_SQL = """
+    SELECT account_id, avatar_source, avatar_large_hash
+    FROM people
+    WHERE avatar_hash IS NOT NULL AND avatar_source IS NOT NULL AND avatar_source != ''
+      AND (account_id IN (SELECT assignee_id FROM issues WHERE project_key IN ({marks}))
+           OR account_id IN (SELECT account_id FROM board_members WHERE project_key IN ({marks}))
+           OR account_id IN (SELECT value FROM json_each(?)))
+      AND (avatar_large_source IS NOT avatar_source OR avatar_large_fetched_at IS NULL OR avatar_large_fetched_at < ?)
+    ORDER BY avatar_large_fetched_at IS NOT NULL, avatar_large_fetched_at, account_id
+    LIMIT ?
+"""
+_KEEP_LARGE_SQL = (
+    "UPDATE people SET avatar_large = ?, avatar_large_type = ?, avatar_large_hash = ?, avatar_large_source = ?,"
+    " avatar_large_fetched_at = ? WHERE account_id = ?"
+)
+
+
+def refresh_large_pictures(
+    store: Store,
+    fetcher: PictureFetcher,
+    *,
+    projects: Sequence[str],
+    now: Callable[[], datetime],
+    limit: int = MAX_PER_RUN,
+    budget_s: float = RUN_BUDGET_S,
+    clock: Callable[[], float] = time.monotonic,
+    people_fields: Sequence[str] = (),
+) -> PictureStats:
+    """The bigger picture of everyone whose picture is stored, under the same rules; none where Jira has no photo."""
+    stats = PictureStats()
+    if not projects:
+        return stats
+    named = json.dumps(sorted(named_in_fields(store, projects, people_fields)))
+    sql = _LARGE_DUE_SQL.format(marks=", ".join("?" * len(projects)))
+    people = store.query(sql, (*projects, *projects, named, to_iso(now() - REFRESH_AFTER), limit))
+    ends = clock() + budget_s
+    for index, row in enumerate(people):
+        if clock() >= ends:
+            _log().warning("large_pictures_deferred", waiting=len(people) - index, budget_s=budget_s)
+            break
+        who = person_id(row["account_id"])
+        at = to_iso(now())
+        target = large_url(row["avatar_source"])
+        try:
+            picture = fetcher.fetch(target) if target is not None else None
+        except PictureError as exc:
+            # Tried for this picture: none kept, and not asked again until it changes or a week passes.
+            picture = None
+            stats.failed += 1
+            stats.failures.append({"person": who, "reason": exc.reason})
+        except Exception as exc:  # one person's picture never stops the rest, or the sync
+            picture = None
+            stats.failed += 1
+            stats.failures.append({"person": who, "reason": f"unexpected {type(exc).__name__}"})
+        try:
+            with store.transaction():
+                store.conn.execute(_KEEP_LARGE_SQL, (
+                    picture.data if picture else None, picture.content_type if picture else None,
+                    picture.version if picture else None, row["avatar_source"], at, row["account_id"]))
+        except sqlite3.Error:
+            continue
+        if picture is not None:
+            stats.add("unchanged" if picture.version == row["avatar_large_hash"] else "fetched")
+    _log().info("large_pictures_refreshed", due=len(people), **stats.as_dict())
     return stats
 
 

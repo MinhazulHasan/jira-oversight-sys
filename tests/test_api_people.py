@@ -705,16 +705,16 @@ def test_a_board_with_no_member_fetch_yet_lists_its_assignees(tmp_path: Path) ->
 
 
 GET_ROUTES = {
-    "/api/v1/health", "/api/v1/projects", "/api/v1/refresh", "/api/v1/overview", "/api/v1/findings",
+    "/api/v1/health", "/api/v1/projects", "/api/v1/refresh", "/api/v1/overview", "/api/v1/delivery", "/api/v1/portfolio/delivery", "/api/v1/portfolio/sprint", "/api/v1/findings",
     "/api/v1/findings/{finding_id}", "/api/v1/issues/{key}/timeline", "/api/v1/people", "/api/v1/insights/latest",
     "/api/v1/trends", "/api/v1/rules", "/api/v1/baseline/latest", "/api/v1/people/{person_id}/avatar",
     "/api/v1/people/directory", "/api/v1/people/scorecard", "/api/v1/portfolio", "/api/v1/access-log", "/api/v1/usage",
     "/api/v1/people/{person_id}/card", "/api/v1/rules/settings", "/api/v1/findings/ignored",
-    "/api/v1/people/credit", "/api/v1/people/scorecard/tickets",
+    "/api/v1/people/credit", "/api/v1/people/scorecard/tickets", "/api/v1/people/hidden", "/api/v1/issues",
 }
 POST_ROUTES = {"/api/v1/ask", "/api/v1/refresh", "/api/v1/rules/settings", "/api/v1/rules/settings/preview",
                "/api/v1/rules/settings/draft", "/api/v1/findings/ignore/preview", "/api/v1/findings/ignore",
-               "/api/v1/findings/restore", "/api/v1/people/credit"}
+               "/api/v1/findings/restore", "/api/v1/people/credit", "/api/v1/people/hidden"}
 JIRA_USER_KEYS = ("accountId", "emailAddress", "avatarUrls", "timeZone", "displayName")
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
@@ -725,13 +725,18 @@ def every_response(client: TestClient, board: str, finding_ids: Sequence[str], i
     assert {path for path, methods in operations.items() if set(methods) - {"get"}} == POST_ROUTES
     paths = [
         "/health", "/projects", "/refresh", "/overview", "/rules", "/people", "/people/directory", "/insights/latest",
-        "/baseline/latest",
+        "/baseline/latest", "/delivery", "/delivery?days=90", "/portfolio/delivery?days=60", "/people/hidden?level=people", "/issues?group=open",
+        "/issues?status=Done&page_size=200",
         "/findings", "/findings?state=all&page_size=100", "/findings?state=all&person=unassigned",
         *(f"/trends?metric={metric}" for metric in TREND_METRICS),
         *(f"/findings/{finding_id}" for finding_id in finding_ids),
         *(f"/issues/{key}/timeline" for key in issue_keys),
     ]
     bodies: dict[str, str] = {}
+    # The tickets behind a board's "At risk": there only while its sprint is at risk.
+    sprint = client.get(f"/api/v1/portfolio/sprint?board={board}")
+    assert sprint.status_code in (200, 404), sprint.text
+    bodies["/portfolio/sprint"] = sprint.text
     for path in paths:
         response = client.get(f"/api/v1{path}{'&' if '?' in path else '?'}project={board}")
         no_data_yet = path in ("/insights/latest", "/baseline/latest")
@@ -820,7 +825,7 @@ def test_no_response_holds_an_account_id_email_picture_url_or_time_zone(built: T
         issues = [key for key in TICKETS if board_of(key) == board]
         people = get(built, "/people/directory", {"project": board})["people"]
         bodies = every_response(built, board, findings, issues)
-        assert len(bodies) == 35 + len(TREND_METRICS) + len(findings) + len(issues) + 2 * len(people)
+        assert len(bodies) == 42 + len(TREND_METRICS) + len(findings) + len(issues) + 2 * len(people)
         assert json.loads(bodies["/ask people"])["outcome"] == "answered"  # it does name people, by display name
         assert json.loads(bodies["/ask scorecard"])["outcome"] == json.loads(bodies["/ask compare"])["outcome"] == "answered"
         assert sum(path.endswith("/avatar") for path in bodies) == len(people) >= 2

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from oversight.config import FieldsConfig
 from oversight.errors import ConfigError, JiraBudgetSpent, JiraError, JiraUnavailable
-from oversight.ingest.avatars import PictureFetcher, PictureStats, refresh_pictures
+from oversight.ingest.avatars import PictureFetcher, PictureStats, refresh_large_pictures, refresh_pictures
 from oversight.jira.client import ASSIGNABLE_SCAN_LIMIT
 from oversight.jira.mapping import (
     map_assignee,
@@ -500,9 +500,11 @@ class _Sync:
         try:
             if fetcher is not None:
                 self.pictures = refresh_pictures(self.store, fetcher, projects=projects, now=now, people_fields=named)
+                refresh_large_pictures(self.store, fetcher, projects=projects, now=now, people_fields=named)
             else:
                 with PictureFetcher() as own:
                     self.pictures = refresh_pictures(self.store, own, projects=projects, now=now, people_fields=named)
+                    refresh_large_pictures(self.store, own, projects=projects, now=now, people_fields=named)
         except Exception as exc:
             self.warn(
                 "pictures_not_refreshed",

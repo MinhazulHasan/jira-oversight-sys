@@ -1288,8 +1288,8 @@ def test_a_version_11_snapshot_gains_finding_ignores_and_keeps_everything_else(t
     assert "finding_ignores" not in schema_of(path, "findings")[2]
 
     with Store.open(path) as store:  # any command's first open migrates
-        assert SCHEMA_VERSION == 12
-        assert store.query_one("PRAGMA user_version")[0] == 12
+        assert SCHEMA_VERSION == 14
+        assert store.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
         assert (store.count("issues"), store.count("findings"), store.count("finding_ignores")) == (1, 1, 0)
         with store.transaction():
             store.conn.execute(INSERT_IGNORE, an_ignore(1))
@@ -1300,7 +1300,7 @@ def test_a_version_11_snapshot_gains_finding_ignores_and_keeps_everything_else(t
     conn.execute("PRAGMA user_version = 11")  # as if it had to run again: nothing changes, nothing is lost
     conn.close()
     with Store.open(path) as store:
-        assert store.query_one("PRAGMA user_version")[0] == 12
+        assert store.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
         assert (store.count("findings"), store.count("finding_ignores")) == (1, 1)
 
 
@@ -1325,7 +1325,7 @@ def test_one_active_ignore_per_ticket_and_rule_and_any_number_restored(tmp_path:
         conn.close()
 
 
-def test_two_processes_opening_a_version_11_snapshot_at_once_both_end_at_version_12(
+def test_two_processes_opening_a_version_11_snapshot_at_once_both_end_at_the_current_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "v11.sqlite"
@@ -1344,6 +1344,6 @@ def test_two_processes_opening_a_version_11_snapshot_at_once_both_end_at_version
 
     monkeypatch.setattr(Store, "_new_columns", racing)
     with Store.open(path) as late:
-        assert late.query_one("PRAGMA user_version")[0] == 12
+        assert late.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
         assert late.count("finding_ignores") == 1
     assert raced == [11]

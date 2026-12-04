@@ -25,6 +25,8 @@ from oversight.ingest.avatars import (
     PictureFetcher,
     check_url,
     due,
+    large_url,
+    refresh_large_pictures,
     refresh_pictures,
     sniff,
     version_of,
@@ -733,7 +735,9 @@ def test_every_sync_brings_the_pictures_up_to_date(
 
     fake.clock += timedelta(minutes=30)
     quiet = sync(fake, store, fields, hosts, "incremental")  # nothing new, and the picture is fresh
-    assert quiet.pictures.as_dict() == {"fetched": 0, "unchanged": 0, "failed": 0} and len(hosts.requests) == 1
+    # Asked once each: the picture, then its bigger one (none here); a quiet sync asks for neither again.
+    assert quiet.pictures.as_dict() == {"fetched": 0, "unchanged": 0, "failed": 0}
+    assert hosts.asked() == [url_of("acc-dev-1"), large_of("acc-dev-1")]
 
     fake.clock += timedelta(days=8)
     weekly = sync(fake, store, fields, hosts, "incremental")  # a week on: fetched again, the same picture
@@ -801,7 +805,7 @@ def test_a_sync_fetches_only_its_own_boards_people(
     fake.clock += timedelta(hours=1)
     hosts = Hosts({url_of("acc-dev-1"): ok(PNG), url_of("acc-dev-2"): ok(PNG)})
     assert sync(fake, store, fields, hosts, "incremental").pictures.fetched == 1  # AIL alone
-    assert hosts.asked() == [url_of("acc-dev-1")]
+    assert hosts.asked() == [url_of("acc-dev-1"), large_of("acc-dev-1")]  # the picture, then its bigger one
 
 
 def test_a_sync_fetches_the_pictures_of_members_with_no_tickets(
@@ -835,6 +839,53 @@ def test_the_sync_command_that_sync_now_runs_fetches_the_pictures(
 
     assert main(["sync", "--incremental"], settings=settings, client_factory=client) == EXIT_OK
     assert "pictures: 1 fetched, 0 unchanged, 0 failed" in capsys.readouterr().out
-    assert len(made) == 1 and hosts.asked() == [url_of("acc-dev-1")]
+    assert len(made) == 1 and hosts.asked() == [url_of("acc-dev-1"), large_of("acc-dev-1")]
     with Store.open(settings.db_file) as store:
         assert stored_picture(store, "acc-dev-1")["avatar"] == PNG
+
+
+# --- the bigger picture ------------------------------------------------------------------------
+
+
+def large_of(account: str) -> str:
+    return f"{ATLASSIAN}/{account}/5e5e/256"
+
+
+def stored_large(store: Store, account: str) -> dict[str, Any]:
+    row = store.query_one("SELECT avatar_large, avatar_large_type, avatar_large_hash, avatar_large_source,"
+                          " avatar_large_fetched_at FROM people WHERE account_id = ?", (account,))
+    return dict(row) if row is not None else {}
+
+
+def refresh_large(store: Store, hosts: Hosts, *projects: str, now: datetime = NOW) -> dict[str, int]:
+    with fetcher(hosts) as pictures:
+        return refresh_large_pictures(store, pictures, projects=list(projects), now=lambda: now).as_dict()
+
+
+def test_the_bigger_picture_is_asked_at_256_where_jira_can_give_one() -> None:
+    assert str(large_url(f"{ATLASSIAN}/acc-a/5e5e/48")) == f"{ATLASSIAN}/acc-a/5e5e/256"
+    gravatar = large_url(f"https://secure.gravatar.com/avatar/abc?d={quote(ATLASSIAN + '/initials/AB-4.png', safe='')}&s=48")
+    assert gravatar is not None and (gravatar.params["s"], gravatar.params["d"]) == ("256", "404")
+    assert large_url(f"{ATLASSIAN}/initials/AB-4.png") is None  # initials: no photo to enlarge
+    assert large_url("https://evil.example/acc-a/5e5e/48") is None
+
+
+def test_the_bigger_picture_is_kept_beside_the_small_one_and_none_where_jira_has_no_photo(store: Store) -> None:
+    board(store, "AIL", "acc-a", "acc-b")
+    person_row(store, "acc-a", url_of("acc-a"))
+    person_row(store, "acc-b", url_of("acc-b"))
+    hosts = Hosts({url_of("acc-a"): ok(PNG), url_of("acc-b"): ok(PNG), large_of("acc-a"): ok(JPEG, "image/jpeg")})
+    refresh(store, hosts, "AIL")
+
+    assert refresh_large(store, hosts, "AIL") == {"fetched": 1, "unchanged": 0, "failed": 1}  # acc-b: a 404
+    assert stored_large(store, "acc-a") == {"avatar_large": JPEG, "avatar_large_type": "image/jpeg",
+                                            "avatar_large_hash": version_of(JPEG), "avatar_large_source": url_of("acc-a"),
+                                            "avatar_large_fetched_at": to_iso(NOW)}
+    assert stored_large(store, "acc-b")["avatar_large"] is None
+    assert stored_large(store, "acc-b")["avatar_large_source"] == url_of("acc-b")
+    assert stored_picture(store, "acc-a")["avatar"] == PNG  # the small one as it was
+
+    hosts.requests.clear()  # tried for this picture: not asked again until it changes or a week passes
+    assert refresh_large(store, hosts, "AIL", now=NOW + timedelta(days=6)) == {"fetched": 0, "unchanged": 0, "failed": 0}
+    assert hosts.requests == []
+    assert refresh_large(store, hosts, "AIL", now=NOW + timedelta(days=7, minutes=1))["unchanged"] == 1

@@ -101,7 +101,12 @@ CREATE TABLE IF NOT EXISTS people (      -- added: the accounts on the synced bo
   avatar_type       TEXT,                -- its media type, from its bytes: image/png, image/jpeg, image/gif or image/webp
   avatar_hash       TEXT,                -- the first 12 hex characters of its SHA-256: the version the API sends
   avatar_source     TEXT,                -- the URL it came from (NULL: drawn by the demo, no fetch)
-  avatar_fetched_at TEXT                 -- when it was fetched, or last found unchanged
+  avatar_fetched_at TEXT,                -- when it was fetched, or last found unchanged
+  avatar_large      BLOB,                -- added: the same picture at 256x256 (the person card's bigger view); NULL: none
+  avatar_large_type TEXT,
+  avatar_large_hash TEXT,
+  avatar_large_source TEXT,              -- the 48x48 URL it was tried for: tried again when that changes, or a week on
+  avatar_large_fetched_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS board_members ( -- added: each synced board's members, the people Jira lets its tickets be assigned to
@@ -343,6 +348,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_finding_ignores_active
   ON finding_ignores (project_key, issue_key, COALESCE(rule_id, '*')) WHERE restored_at IS NULL;
 
 -- Whom a board's tickets count for, as an admin chose it; no row: config/process.yaml's choice stands.
+CREATE TABLE IF NOT EXISTS hidden_people (   -- added: people an admin hides from a board's lists; every figure still counts them
+  project_key TEXT NOT NULL,
+  person_id   TEXT NOT NULL,      -- the contract's person id (p and 12 hex characters), never an account id
+  hidden_by   TEXT NOT NULL,      -- viewer name, as the history keeps it (never an email)
+  hidden_at   TEXT NOT NULL,
+  PRIMARY KEY (project_key, person_id)
+);
 CREATE TABLE IF NOT EXISTS people_credit (
   project_key TEXT PRIMARY KEY,
   source      TEXT NOT NULL,      -- auto | assignee | field

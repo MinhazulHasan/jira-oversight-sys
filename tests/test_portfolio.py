@@ -28,7 +28,7 @@ NOW = datetime(2026, 11, 4, 14, 30, tzinfo=UTC)
 EARLIER = NOW - timedelta(days=3)
 BOARD_FIELDS = {"project", "last_sync_at", "open_tickets", "in_progress", "open_breaches", "open_warnings",
                 "new_findings_7d", "resolved_findings_7d", "open_findings_trend", "tracking_since", "active_sprint",
-                "unestimated_in_active_sprint", "sprint_at_risk", "sprint_overdue", "top_rule", "stale"}
+                "unestimated_in_active_sprint", "sprint_at_risk", "sprint_overdue", "sprint_risk", "top_rule", "stale"}
 ATTENTION_FIELDS = {"project", "issue_key", "rule_id", "title", "severity", "opened_at", "last_seen_at", "age_days",
                     "findings"}
 
@@ -122,6 +122,7 @@ def test_each_boards_figures_are_its_overviews(client: TestClient, two: Settings
     assert board["unestimated_in_active_sprint"] == (unestimated["open"] if active and unestimated["measurable"] else None)
     assert board["sprint_at_risk"] == ((at_risk["open"] > 0) if active and at_risk["measurable"] else None)
     assert board["sprint_overdue"] is None
+    assert board["sprint_risk"] is None or (board["sprint_at_risk"] and set(board["sprint_risk"]) == {"days_left", "issues", "not_started", "not_done", "overdue"})
     assert board["tracking_since"] == overview["tracking_since"] is not None
     assert sum(rule["open"] for rule in by_rule) == board["open_breaches"] + board["open_warnings"]
 
@@ -361,6 +362,9 @@ def test_a_sprint_past_its_end_with_work_not_done_is_at_risk_and_says_when_it_en
     board = board_of(client_of(settings, lambda: later).get("/api/v1/portfolio").json(), "DEMO")
     assert (board["active_sprint"], board["sprint_at_risk"]) == (True, True)
     assert board["sprint_overdue"] == {"ended_at": to_iso(ended), "not_done": found["not_done"]}
+    # Why it is at risk, as the rule measured it: the page says it beside "At risk".
+    assert board["sprint_risk"] == {"days_left": -2.0, "issues": found["issues"], "not_started": found["not_started"],
+                                    "not_done": found["not_done"], "overdue": True}
 
 
 @pytest.mark.parametrize("params", [{"days": "7"}, [("project", "DEMO"), ("project", "AIL")], {"level": "admin"},

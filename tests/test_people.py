@@ -31,7 +31,10 @@ from tests.fakes.fake_jira import FakeJira
 ZONE = "Pacific/Chatham"
 MAPPED_COLUMNS = ["account_id", "display_name", "active", "updated_at", "avatar_url"]
 PICTURE_COLUMNS = ["avatar", "avatar_type", "avatar_hash", "avatar_source", "avatar_fetched_at"]
-PEOPLE_COLUMNS = MAPPED_COLUMNS + PICTURE_COLUMNS
+# The bigger picture, beside the small one (schema version 14).
+LARGE_PICTURE_COLUMNS = ["avatar_large", "avatar_large_type", "avatar_large_hash", "avatar_large_source",
+                         "avatar_large_fetched_at"]
+PEOPLE_COLUMNS = MAPPED_COLUMNS + PICTURE_COLUMNS + LARGE_PICTURE_COLUMNS
 
 
 def picture_url(account: str, size: str = "48x48") -> str:
@@ -239,7 +242,7 @@ def test_a_version_3_snapshot_gains_its_people_from_raw_json(tmp_path: Path) -> 
         assert store.count("issues") == 10
 
     after = to_iso(datetime.now(UTC) + timedelta(seconds=2)) or ""
-    assert version_of(path) == SCHEMA_VERSION == 12
+    assert version_of(path) == SCHEMA_VERSION == 14
     found = people_of(path)
     assert sorted(found) == ["acc-a", "acc-b", "acc-c"]
     assert found["acc-a"] == ("Ada Brooks", 1, DEMO_SYNCED)

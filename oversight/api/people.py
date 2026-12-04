@@ -50,6 +50,15 @@ def person_id(account_id: str) -> str:
     return "p" + hashlib.sha256(account_id.encode("utf-8")).hexdigest()[:12]
 
 
+def large_versions(conn: sqlite3.Connection) -> dict[str, str]:
+    """Each person's bigger picture version, by person id; empty on a snapshot from before it"""
+    try:
+        rows = conn.execute("SELECT account_id, avatar_large_hash FROM people WHERE avatar_large_hash IS NOT NULL").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {person_id(account): version for account, version in rows}
+
+
 def person_name(display_name: object) -> str:
     """The display name trimmed and cut to 128 characters (trimmed again after the cut)"""
     text = display_name.strip() if isinstance(display_name, str) else ""

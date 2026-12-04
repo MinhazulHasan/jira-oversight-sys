@@ -22,6 +22,7 @@ from oversight.api.refresh import Refresher, board_synced, run_step
 from oversight.api.routes import (
     ask,
     baseline,
+    delivery,
     findings,
     governance,
     health,
@@ -31,10 +32,12 @@ from oversight.api.routes import (
     people,
     person_card,
     portfolio,
+    portfolio_sprint,
     projects,
     refresh,
     rule_settings,
     rules,
+    status_tickets,
     trends,
 )
 from oversight.config import FieldsConfig, ProcessConfig
@@ -47,8 +50,8 @@ from oversight.timeutil import utcnow
 log = get_logger("api")
 
 ROUTERS = (
-    health, projects, refresh, overview, findings, issues, people, person_card, ask, insights, trends, rule_settings,
-    rules, baseline, portfolio, governance,
+    health, projects, refresh, overview, delivery, findings, issues, status_tickets, people, person_card, ask,
+    insights, trends, rule_settings, rules, baseline, portfolio, portfolio_sprint, governance,
 )
 
 

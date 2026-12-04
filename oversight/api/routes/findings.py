@@ -20,6 +20,7 @@ from oversight.api.deps import (
     people_level_only,
     read_conn,
 )
+from oversight.api.hidden_people import hidden_ids
 from oversight.api.ignore import (
     BODY_LIMIT,
     RESTORE_BODY_LIMIT,
@@ -233,6 +234,7 @@ def _facets(
 
     rules = [(rule.id, rule.title or rule.id) for rule in ctx.rules.rules]
     catalogued = {rule_id for rule_id, _ in rules}
+    hidden = hidden_ids(conn, ctx.project)
     rules += [(rule_id, ctx.rules.title_of(rule_id))
               for rule_id in sorted({record.rule_id for record in records} - catalogued)]
     return {
@@ -243,8 +245,9 @@ def _facets(
         "state": [entry("open", "Open", by_state), entry("resolved", "Resolved", by_state),
                   entry("ignored", "Ignored", by_state)],
         # A person's entry also carries their picture's version, as a person object does; Unassigned's is null.
+        # Someone an admin hid from the board is no choice here; findings on their tickets still count everywhere else.
         "people": [entry(who["id"], who["name"], by_person) | {"avatar": who["avatar"]}
-                   for who in board_people(conn, ctx.project)]
+                   for who in board_people(conn, ctx.project) if who["id"] not in hidden]
         + [entry(UNASSIGNED, UNASSIGNED_LABEL, by_person) | {"avatar": None}],
     }
 

@@ -62,8 +62,8 @@ def test_a_version_2_database_migrates_to_the_current_schema_and_keeps_its_data(
             """
         )
 
-    with Store.open(path) as s:  # any command's first open migrates (2 to 3, and on to 12)
-        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+    with Store.open(path) as s:  # any command's first open migrates (2 to 3, and on to 14)
+        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         assert s.count("issues") == 1
         tables = {r["name"] for r in s.query("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"rule_status", "warning_links", "digests", "llm_calls", "insights", "people", "board_members",
@@ -101,8 +101,8 @@ def test_a_version_5_database_records_every_earlier_question_at_team_level(tmp_p
         s.conn.executescript(VERSION_5_QA_LOG)
     assert qa_log_columns(path)[-1] == "latency_ms"
 
-    with Store.open(path) as s:  # any command's first open migrates (on to 12)
-        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+    with Store.open(path) as s:  # any command's first open migrates (on to 14)
+        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         assert tuple(s.query_one("SELECT level, mentions_json, question FROM qa_log WHERE qa_id = 'q1'")) == (
             "team", None, "Where do tickets get stuck most?")
         s.upsert("qa_log", {"qa_id": "q2", "level": "people", "mentions_json": ["pbc7fe62842ca", "pe0f1fe0c54ec"]})
@@ -204,7 +204,7 @@ def test_a_version_6_database_gains_board_members_and_keeps_everything_else(tmp_
     assert board_members_shape(path) == ([], [])
 
     with Store.open(path) as s:  # any command's first open migrates
-        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         assert s.count("board_members") == 0
         assert (s.count("issues"), s.count("people"), s.count("qa_log")) == (1, 1, 1)
         s.upsert("board_members", {"project_key": "AIL", "account_id": "acc-1", "seen_at": "2026-11-04T09:00:00.000Z"})
@@ -263,7 +263,7 @@ def test_a_version_7_database_gains_the_access_log_and_keeps_everything_else(tmp
     assert access_log_shape(path) == ([], [], [])
 
     with Store.open(path) as s:  # any command's first open migrates
-        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         assert s.count("access_log") == 0
         counts = tuple(s.count(table) for table in ("issues", "people", "board_members", "qa_log", "llm_calls"))
         assert counts == (1, 1, 1, 1, 1)
@@ -364,7 +364,7 @@ def test_a_version_8_database_gains_rule_settings_and_keeps_everything_else(tmp_
     before = findings_of(path)
 
     with Store.open(path) as s:  # any command's first open migrates
-        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         counts = tuple(s.count(table) for table in ("issues", "people", "findings", "rule_status", "access_log", "runs"))
         assert counts == (1, 1, 2, 1, 1, 1)
         assert [row[0] for row in s.query("SELECT settings_hash FROM findings")] == [None, None]
@@ -462,7 +462,7 @@ def test_a_version_9_database_gains_the_boards_table_and_keeps_everything_else(t
     before = findings_of(path)
 
     with Store.open(path) as s:  # any command's first open migrates
-        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         assert s.count("boards") == 0
         counts = tuple(s.count(table) for table in ("issues", "findings", "rule_settings", "sync_state"))
         assert counts == (1, 1, 1, 1)
@@ -548,7 +548,7 @@ def test_a_version_10_database_gains_custom_rules_and_keeps_everything_else(tmp_
     before = findings_of(path)
 
     with Store.open(path) as s:  # any command's first open migrates
-        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         assert s.count("custom_rules") == 0
         counts = tuple(s.count(table) for table in ("issues", "findings", "rule_settings", "rule_settings_changes",
                                                     "boards", "sync_state"))
@@ -654,7 +654,7 @@ def test_a_version_11_database_gains_finding_ignores_and_keeps_everything_else(t
     before = findings_of(path)
 
     with Store.open(path) as s:  # any command's first open migrates
-        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+        assert s.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         assert s.count("finding_ignores") == 0
         counts = tuple(s.count(table) for table in ("issues", "findings", "rule_settings", "custom_rules", "sync_state"))
         assert counts == (1, 2, 1, 1, 1)

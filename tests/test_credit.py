@@ -526,7 +526,7 @@ def test_a_version_11_snapshot_gains_the_credit_tables_and_keeps_a_saved_choice(
                                  " PRAGMA user_version = 11;")
     assert credit_shape(path) == {"people_credit": []}
     with Store.open(path) as store:
-        assert store.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 12
+        assert store.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION == 14
         assert board_setting(store.conn, PROCESS, BOARD).revision == 0
         save_setting(store, PROCESS, BOARD, AUTOMATIC, revision=0, by="A", at=at(0))
     assert credit_shape(path) == CREDIT_SHAPE

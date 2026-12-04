@@ -40,7 +40,7 @@ NOW = datetime(2026, 11, 4, 14, 30, tzinfo=UTC)
 BOARDS = ("DEMO", "AIL")
 BOARD_NAMES = {"DEMO": "Demo project", "AIL": "AIL"}
 CARD_FIELDS = ("meta", "person", "board", "membership", "work", "findings", "process", "in_progress_now",
-               "in_progress_more", "other_boards", "last_activity_at")
+               "in_progress_more", "other_boards", "last_activity_at", "avatar_large")
 DEMO_PEOPLE = {pid(account): name for account, name in {**ASSIGNEE_NAMES, **MEMBER_NAMES}.items()}
 ACCOUNT_OF = {pid(account): account for account in {**ASSIGNEE_NAMES, **MEMBER_NAMES}}
 
@@ -358,6 +358,7 @@ def test_a_card_word_for_word(built: TestClient) -> None:
         "in_progress_more": 0,
         "other_boards": [{"key": "AIL", "name": "AIL", "open_tickets": 1}],
         "last_activity_at": moved,
+        "avatar_large": None,
     }
     on_ail = built_card(built, "echo", "AIL")
     assert on_ail["in_progress_now"] == [{"key": "AIL-2", "summary": "Sample task 15", "status": "In Progress",
@@ -381,7 +382,7 @@ def test_members_with_no_tickets_and_people_on_one_board_only(built: TestClient)
             "membership": "member_no_tickets",
             "work": {"open_tickets": 0, "in_progress": 0, "done_in_period": 0, "days": 90},
             "findings": {"open_breaches": 0, "open_warnings": 0}, "process": None, "in_progress_now": [],
-            "in_progress_more": 0, "other_boards": [], "last_activity_at": None,
+            "in_progress_more": 0, "other_boards": [], "last_activity_at": None, "avatar_large": None,
         }
     assert built_card(built, "outsider", "AIL")["other_boards"] == []
     for who in ("outsider", "oscar"):

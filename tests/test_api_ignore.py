@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from oversight.ask.analyst import SnapshotQuery
+
 from oversight.ask.catalog import CatalogContext, run_query
 from oversight.config import ProcessConfig
 from oversight.insights.weekly import build_candidates

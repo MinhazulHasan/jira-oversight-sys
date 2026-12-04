@@ -12,7 +12,7 @@ from oversight.api.access_log import PERSON_CARD_ONCE_IN, PERSON_CARD_VIEW, Acce
 from oversight.api.credit import board_credit
 from oversight.api.deps import LEVEL_PARAM, LEVELS, PROJECT_PARAM, ApiContext, get_ctx, people_level_only, read_conn
 from oversight.api.meta import build_meta
-from oversight.api.people import PERSON_ID
+from oversight.api.people import PERSON_ID, board_account
 from oversight.api.routes.people import board_tickets, credited, people_rows
 from oversight.api.scorecard import (
     COMPARABLE,
@@ -190,6 +190,17 @@ def other_boards(conn: sqlite3.Connection, ctx: ApiContext, person_id: str) -> l
     return found
 
 
+def large_version(conn: sqlite3.Connection, account: str | None) -> str | None:
+    """The version of the person's bigger picture; None without one"""
+    if account is None:
+        return None
+    try:
+        row = conn.execute("SELECT avatar_large_hash FROM people WHERE account_id = ?", (account,)).fetchone()
+    except sqlite3.OperationalError:  # a snapshot from before the bigger picture
+        return None
+    return row[0] if row and row[0] else None
+
+
 def person_card(conn: sqlite3.Connection, ctx: ApiContext, person_id: str, days: int) -> dict[str, Any] | None:
     """The card's body but meta (contract 4.19); None when the person is not on the board."""
     if not PERSON_ID.fullmatch(person_id):
@@ -212,6 +223,9 @@ def person_card(conn: sqlite3.Connection, ctx: ApiContext, person_id: str, days:
 
     return {
         "person": who,
+        # The bigger picture's version, for the card's own view of it: null where there is none.
+        "avatar_large": large_version(
+            conn, board_account(conn, ctx.project, person_id) or credit.accounts.get(person_id)),
         "board": {"key": ctx.project, "name": ctx.process.project(ctx.project).name or ctx.project},
         "membership": HOLDS_TICKETS if standing.tickets else MEMBER_NO_TICKETS,
         "work": {"open_tickets": count("open_tickets"), "in_progress": count("in_progress"),

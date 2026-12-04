@@ -47,11 +47,12 @@ _OPEN_SPRINT_FINDINGS_SQL = f"""
 """
 
 
-def _known_parameters(request: Request) -> None:
+def parameter_problems(request: Request, allowed: frozenset[str] = _PARAMETERS) -> list[dict[str, Any]]:
+    """What is wrong with a Portfolio request's parameters: unknown ones, a bad board key, one given twice."""
     problems = []
     for name in dict.fromkeys(request.query_params.keys()):
         values = request.query_params.getlist(name)
-        if name not in _PARAMETERS:
+        if name not in allowed:
             problems.append({"loc": ["query", name], "msg": "is not a parameter of this endpoint", "type": "unknown"})
         elif name == BOARD_PARAM:
             keys = [value.strip().upper() for value in values]
@@ -63,11 +64,16 @@ def _known_parameters(request: Request) -> None:
             problems.append({"loc": ["query", name], "msg": "may be given only once", "type": "repeated"})
         elif name == LEVEL_PARAM and values[0] not in ("", *LEVELS):
             problems.append({"loc": ["query", name], "msg": "must be team or people", "type": "value_error"})
+    return problems
+
+
+def _known_parameters(request: Request) -> None:
+    problems = parameter_problems(request)
     if problems:
         raise HTTPException(422, problems)
 
 
-def _listed(request: Request, ctx: ApiContext) -> list[Board]:
+def listed(request: Request, ctx: ApiContext) -> list[Board]:
     """The boards to list, in the service's order"""
     asked = {value.strip().upper() for value in request.query_params.getlist(BOARD_PARAM)}
     boards = ctx.served().boards
@@ -99,7 +105,26 @@ def _sprint(conn: sqlite3.Connection, project: str, by_rule: list[dict[str, Any]
         "unestimated_in_active_sprint": unestimated["open"] if unestimated is not None and measured(unestimated) else None,
         "sprint_at_risk": at_risk,
         "sprint_overdue": _overdue(conn, project, now) if at_risk else None,
+        "sprint_risk": _risk(conn, project, now) if at_risk else None,
     }
+
+
+def _risk(conn: sqlite3.Connection, project: str, now: datetime) -> dict[str, Any] | None:
+    """Why the sprint is at risk, from its open finding: the latest-ending sprint's, as the rule measured it."""
+    at = to_iso(now)
+    found = []
+    for (raw,) in conn.execute(_OPEN_SPRINT_FINDINGS_SQL, (project, SPRINT_RULE, at, at)).fetchall():
+        try:
+            evidence = json.loads(raw) if raw else {}
+            ends = parse_ts(evidence["end_date"])
+            figures = {key: evidence[key] for key in ("issues", "not_started", "not_done")}
+            days_left = float(evidence["days_left"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue  # evidence written by another engine version: nothing to say of it
+        if not all(isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in figures.values()):
+            continue
+        found.append((ends, {"days_left": round(days_left, 1), **figures, "overdue": bool(evidence.get("overdue"))}))
+    return max(found, key=lambda item: item[0])[1] if found else None
 
 
 def _overdue(conn: sqlite3.Connection, project: str, now: datetime) -> dict[str, Any] | None:
@@ -195,14 +220,14 @@ def portfolio(
     conn: sqlite3.Connection = Depends(service_conn),
 ) -> dict[str, Any]:
     now = ctx.now()
-    listed = _listed(request, ctx)
-    synced = [board.key for board in listed if board.synced]
+    boards_listed = listed(request, ctx)
+    synced = [board.key for board in boards_listed if board.synced]
     boards, breaches = [], []
     for order, key in enumerate(synced):
         board = replace(ctx, selected=key)
         boards.append(board_row(conn, board, now))
         breaches.extend((order, breach) for breach in oldest_breaches(conn, board, key, now))
-    not_synced = len(listed) - len(synced)
+    not_synced = len(boards_listed) - len(synced)
     return {
         "meta": service_meta(conn, ctx),
         "boards": boards,
